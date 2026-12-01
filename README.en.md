@@ -192,7 +192,8 @@ Notes:
 - the legacy form `crawl-site all "後端"` still works
 - do not combine a positional keyword with `--keywords`
 - multi-keyword runs increase request volume and email count
-- `--reset-google-sheet` is not supported with multi-keyword
+- `--reset-google-sheet` supports multi-keyword runs: each worksheet (`spreadsheet_id` + `sheet_name`) is reset at most once per run. Later keywords only append and deduplicate by `job_url`, preserving earlier keywords' rows from this run
+- The first reset still clears that worksheet's historical rows. If a keyword has crawl issues while reset is pending, its sync is skipped and reset stays pending for a later successful keyword. After reset, later keywords with crawl issues still append valid jobs; issue-only results with no valid jobs always skip sync
 - Google Sheets still deduplicates by `job_url`; the first keyword written wins
 
 Rules:
