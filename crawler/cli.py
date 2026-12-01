@@ -138,7 +138,6 @@ def main() -> None:
 
     sites = _resolve_requested_sites(args.site)
     multi_site = len(sites) > 1
-    _validate_reset_google_sheet(args, multi_keyword=multi_keyword)
     _validate_runtime_args(args, multi_site=multi_site)
 
     summaries = _execute_requested_runs(args, sites, keywords)
@@ -303,19 +302,6 @@ def _parse_enabled_sites(
     return list(dict.fromkeys(enabled_sites))
 
 
-def _validate_reset_google_sheet(
-    args: argparse.Namespace,
-    *,
-    multi_keyword: bool,
-) -> None:
-    if args.reset_google_sheet and multi_keyword:
-        raise SystemExit(
-            "--reset-google-sheet is not supported with multi-keyword crawls; "
-            "it would clear worksheet data written by earlier keywords in the "
-            "same run."
-        )
-
-
 def _validate_runtime_args(args: argparse.Namespace, multi_site: bool) -> None:
     if args.send_email_notification and not args.sync_google_sheet:
         raise SystemExit("--send-email-notification requires --sync-google-sheet")
@@ -428,7 +414,10 @@ def _run_site(
     *,
     multi_site: bool,
     multi_keyword: bool,
+    reset_attempted_worksheets: set[tuple[str, str]] | None = None,
 ) -> SiteRunSummary:
+    if reset_attempted_worksheets is None:
+        reset_attempted_worksheets = set()
     output_path = _resolve_output_path(
         args.output,
         site,
@@ -461,12 +450,16 @@ def _run_site(
             explicit_name=args.google_sheet_name,
             env_name=os.getenv("GOOGLE_SHEET_NAME"),
         )
+        sheet_target = (args.google_sheet_id, sheet_name)
+        reset_sheet = (
+            args.reset_google_sheet and sheet_target not in reset_attempted_worksheets
+        )
         # Skip Sheet mutation when:
-        # - reset is requested and any crawl issue exists (avoid wiping then
+        # - this sync would reset and any crawl issue exists (avoid wiping then
         #   rewriting from partial/empty data), or
         # - the run is issue-only (no valid records), even without reset
         #   (avoid sync side-effects masking the crawl failure).
-        if crawl_issues and (args.reset_google_sheet or not records):
+        if crawl_issues and (reset_sheet or not records):
             summary.sheet_sync_skipped = True
             summary.sheet_name = sheet_name
             summary.appended_count = 0
@@ -479,12 +472,16 @@ def _run_site(
                 spreadsheet_id=args.google_sheet_id or "",
             )
         else:
+            if reset_sheet:
+                # Consume before calling: a failed sync may already have cleared
+                # or appended rows. Later keywords must not clear those again.
+                reset_attempted_worksheets.add(sheet_target)
             sync_result = sync_job_records(
                 records=records,
                 spreadsheet_id=args.google_sheet_id,
                 sheet_name=sheet_name,
                 service_account_path=args.google_service_account,
-                reset_sheet=args.reset_google_sheet,
+                reset_sheet=reset_sheet,
             )
             summary.appended_count = sync_result.appended_count
             summary.skipped_count = sync_result.skipped_count
@@ -565,6 +562,7 @@ def _execute_requested_runs(
     multi_keyword = len(keywords) > 1
     continue_on_failure = multi_site or multi_keyword
     summaries: list[SiteRunSummary] = []
+    reset_attempted_worksheets: set[tuple[str, str]] = set()
 
     for keyword in keywords:
         args.keyword = keyword
@@ -576,6 +574,7 @@ def _execute_requested_runs(
                         site,
                         multi_site=multi_site,
                         multi_keyword=multi_keyword,
+                        reset_attempted_worksheets=reset_attempted_worksheets,
                     )
                 )
             except SiteRunFailed as exc:

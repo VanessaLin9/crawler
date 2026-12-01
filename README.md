@@ -235,7 +235,8 @@ crawl-site 104 --keywords "後端,AI"
 - 舊用法 `crawl-site all "後端"` 仍然可用
 - positional keyword 與 `--keywords` 不能同時使用
 - multi-keyword 會依序跑 `keyword × provider`，請求量與 email 數量都會增加
-- `--reset-google-sheet` 不支援 multi-keyword
+- `--reset-google-sheet` 支援 multi-keyword：每輪執行中，每個 worksheet（`spreadsheet_id` + `sheet_name`）最多 reset 一次，後續 keyword 只追加並以 `job_url` 去重，不會清掉本輪先前 keyword 的資料
+- 第一次 reset 仍會清除該 worksheet 的歷史資料；若 keyword 有 crawl issues，會跳過仍需 reset 的同步，保留 reset 給後續成功的 keyword。已 reset 後，後續 keyword 即使有 crawl issues，仍會追加有效職缺；只有 issues、沒有有效職缺時仍跳過同步
 - Google Sheet 仍以 `job_url` 去重；同一職缺只保留第一個成功寫入的 `keyword`
 
 如果你想限制 `all` 只跑部分 provider，可以在 `.env` 裡設定：
@@ -435,7 +436,7 @@ crawl-site cake "後端" --sync-google-sheet --send-email-notification
 - 不會重複寫入
 - 不會重複寄信
 
-只有你加上 `--reset-google-sheet`，才會整張表清掉重來。
+只有你加上 `--reset-google-sheet`，才會在本輪第一次 reset 時清除該 worksheet 的歷史資料；同一輪後續 keyword 不會再次清表。
 
 ## 目前支援的站點
 

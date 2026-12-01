@@ -25,10 +25,12 @@ from crawler.cli import (
     _resolve_requested_keywords,
     _resolve_requested_sites,
     _run_site,
-    _validate_reset_google_sheet,
     _validate_runtime_args,
+    build_parser,
+    main,
 )
 from crawler.google_sheets import SheetSyncResult
+from crawler.records import flatten_job_records
 
 
 class CliTests(unittest.TestCase):
@@ -477,22 +479,6 @@ class CliTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "empty output path suffix"):
             _keyword_output_slug("   ")
 
-    def test_validate_reset_google_sheet_allows_single_keyword(self) -> None:
-        args = argparse.Namespace(reset_google_sheet=True)
-        _validate_reset_google_sheet(args, multi_keyword=False)
-
-    def test_validate_reset_google_sheet_rejects_multi_keyword(self) -> None:
-        args = argparse.Namespace(reset_google_sheet=True)
-        with self.assertRaisesRegex(
-            SystemExit,
-            "not supported with multi-keyword crawls",
-        ):
-            _validate_reset_google_sheet(args, multi_keyword=True)
-
-    def test_validate_reset_google_sheet_allows_multi_keyword_without_reset(self) -> None:
-        args = argparse.Namespace(reset_google_sheet=False)
-        _validate_reset_google_sheet(args, multi_keyword=True)
-
     def test_validate_runtime_args_rejects_shared_sheet_in_all_mode(self) -> None:
         args = argparse.Namespace(
             sync_google_sheet=True,
@@ -591,6 +577,7 @@ class CliTests(unittest.TestCase):
             *,
             multi_site: bool,
             multi_keyword: bool,
+            reset_attempted_worksheets: set[tuple[str, str]],
         ) -> SiteRunSummary:
             calls.append((run_args.keyword, site))
             return SiteRunSummary(
@@ -943,6 +930,249 @@ class CliTests(unittest.TestCase):
             "sheet_skip=149 sheet_new=1",
             lines[1],
         )
+
+
+class WorksheetResetTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.crawl = self.enterContext(patch("crawler.cli.crawl"))
+        self.sync = self.enterContext(patch("crawler.cli.sync_job_records"))
+        self.human_email = self.enterContext(patch("crawler.cli.send_new_jobs_email"))
+        self.json_email = self.enterContext(patch("crawler.cli.send_new_jobs_json_email"))
+        self.alert_email = self.enterContext(patch("crawler.cli.send_crawl_alert_email"))
+        self.sheets = {}
+        self.sync.side_effect = self.sync_in_memory
+        self.crawl.side_effect = lambda config: self.pages(config.site, config.keyword)
+
+    @staticmethod
+    def pages(site, keyword, *, issues=False, valid=True):
+        pages = []
+        if valid:
+            pages.append({
+                "site": site,
+                "keyword": keyword,
+                "url": f"https://example.com/{site}/search",
+                "matches": [{
+                    "job_url": f"https://example.com/{site}/{keyword}",
+                    "title": f"{keyword} Engineer",
+                }],
+            })
+        if issues:
+            pages.append({"error": "Page 2 timed out"})
+        return pages
+
+    def sync_in_memory(
+        self, *, records, spreadsheet_id, sheet_name, service_account_path, reset_sheet
+    ):
+        target = (spreadsheet_id, sheet_name)
+        if reset_sheet:
+            self.sheets[target] = []
+        rows = self.sheets.setdefault(target, [])
+        existing_urls = {record.job_url for record in rows}
+        appended = [record for record in records if record.job_url not in existing_urls]
+        rows.extend(appended)
+        return SheetSyncResult(
+            appended_count=len(appended),
+            appended_records=appended,
+            skipped_count=len(records) - len(appended),
+            sheet_name=sheet_name,
+            spreadsheet_id=spreadsheet_id,
+        )
+
+    def args(self, *cli_args):
+        return build_parser().parse_args([
+            *cli_args,
+            "--output", "mock-results.jsonl",
+            "--sync-google-sheet", "--google-sheet-id", "mock-spreadsheet",
+            "--google-service-account", "mock-credentials.json",
+        ])
+
+    def run_cli(self, args):
+        with patch("crawler.cli.load_dotenv"), patch(
+            "argparse.ArgumentParser.parse_args", return_value=args
+        ), redirect_stdout(io.StringIO()):
+            main()
+
+    def reset_flags(self):
+        return [call.kwargs["reset_sheet"] for call in self.sync.call_args_list]
+
+    def sheet_keywords(self, sheet_name="cake_jobs", spreadsheet_id="mock-spreadsheet"):
+        return [record.keyword for record in self.sheets[(spreadsheet_id, sheet_name)]]
+
+    def test_cli_allows_multi_keyword_reset_and_preserves_earlier_rows(self) -> None:
+        self.run_cli(self.args("cake", "--keywords", "backend,fullstack", "--reset-google-sheet"))
+
+        self.assertEqual(self.reset_flags(), [True, False])
+        self.assertEqual(self.sheet_keywords(), ["backend", "fullstack"])
+
+    def test_cli_single_keyword_reset_still_clears_history(self) -> None:
+        self.sheets[("mock-spreadsheet", "cake_jobs")] = flatten_job_records(
+            self.pages("cake", "historical")
+        )
+        self.run_cli(self.args("cake", "backend", "--reset-google-sheet"))
+
+        self.assertEqual(self.reset_flags(), [True])
+        self.assertEqual(self.sheet_keywords(), ["backend"])
+
+    def test_cli_multi_keyword_without_reset_preserves_history(self) -> None:
+        self.sheets[("mock-spreadsheet", "cake_jobs")] = flatten_job_records(
+            self.pages("cake", "historical")
+        )
+        self.run_cli(self.args("cake", "--keywords", "backend,fullstack"))
+
+        self.assertEqual(self.reset_flags(), [False, False])
+        self.assertEqual(self.sheet_keywords(), ["historical", "backend", "fullstack"])
+
+    def test_first_keyword_with_issues_leaves_reset_pending(self) -> None:
+        for valid in (False, True):
+            with self.subTest(first_keyword_has_valid_records=valid):
+                self.sync.reset_mock()
+                self.crawl.side_effect = [
+                    self.pages("cake", "backend", issues=True, valid=valid),
+                    self.pages("cake", "fullstack"),
+                ]
+                summaries = _execute_requested_runs(
+                    self.args("cake", "--reset-google-sheet"), ["cake"], ["backend", "fullstack"]
+                )
+
+                self.assertTrue(summaries[0].sheet_sync_skipped)
+                self.assertEqual(summaries[0].records_found, int(valid))
+                self.assertEqual(self.reset_flags(), [True])
+                self.assertEqual(self.sheet_keywords(), ["fullstack"])
+
+    def test_later_partial_keyword_appends_valid_rows_without_reset(self) -> None:
+        self.crawl.side_effect = [
+            self.pages("cake", "backend"),
+            self.pages("cake", "fullstack", issues=True),
+        ]
+        summaries = _execute_requested_runs(
+            self.args("cake", "--reset-google-sheet"), ["cake"], ["backend", "fullstack"]
+        )
+
+        self.assertEqual(self.reset_flags(), [True, False])
+        self.assertEqual(self.sheet_keywords(), ["backend", "fullstack"])
+        self.assertFalse(summaries[1].sheet_sync_skipped)
+        self.assertEqual(summaries[1].appended_count, 1)
+        self.assertEqual(summaries[1].crawl_issues, ["Page 2 timed out"])
+
+    def test_later_issue_only_or_failed_keyword_preserves_earlier_rows(self) -> None:
+        for later_result in (
+            self.pages("cake", "fullstack", issues=True, valid=False),
+            RuntimeError("Crawl failed"),
+        ):
+            with self.subTest(later_result=later_result):
+                self.sync.reset_mock()
+                self.crawl.side_effect = [self.pages("cake", "backend"), later_result]
+                summaries = _execute_requested_runs(
+                    self.args("cake", "--reset-google-sheet"), ["cake"], ["backend", "fullstack"]
+                )
+
+                self.assertEqual(self.reset_flags(), [True])
+                self.assertEqual(self.sheet_keywords(), ["backend"])
+                self.assertTrue(summaries[1].sheet_sync_skipped or summaries[1].error)
+
+    def test_multi_site_multi_keyword_resets_each_worksheet_once(self) -> None:
+        self.run_cli(self.args("all", "--keywords", "backend,fullstack", "--reset-google-sheet"))
+
+        self.assertEqual(self.reset_flags(), [True, True, True, False, False, False])
+        for site in ("cake", "104", "yourator"):
+            self.assertEqual(self.sheet_keywords(f"{site}_jobs"), ["backend", "fullstack"])
+
+    def test_pending_reset_is_independent_for_each_worksheet(self) -> None:
+        self.crawl.side_effect = [
+            self.pages("cake", "backend", issues=True),
+            self.pages("104", "backend"),
+            self.pages("cake", "fullstack"),
+            self.pages("104", "fullstack", issues=True),
+        ]
+        _execute_requested_runs(
+            self.args("all", "--reset-google-sheet"), ["cake", "104"], ["backend", "fullstack"]
+        )
+
+        self.assertEqual(
+            [(call.kwargs["sheet_name"], call.kwargs["reset_sheet"]) for call in self.sync.call_args_list],
+            [("104_jobs", True), ("cake_jobs", True), ("104_jobs", False)],
+        )
+        self.assertEqual(self.sheet_keywords("cake_jobs"), ["fullstack"])
+        self.assertEqual(self.sheet_keywords("104_jobs"), ["backend", "fullstack"])
+
+    def test_each_execution_has_fresh_reset_state(self) -> None:
+        args = self.args("cake", "--reset-google-sheet")
+        for _ in range(2):
+            _execute_requested_runs(args, ["cake"], ["backend", "fullstack"])
+
+        self.assertEqual(self.reset_flags(), [True, False, True, False])
+        self.assertEqual(self.sheet_keywords(), ["backend", "fullstack"])
+
+    def test_reset_is_keyed_by_spreadsheet_id_and_resolved_sheet_name(self) -> None:
+        args = self.args("cake", "--reset-google-sheet")
+        reset_attempted_worksheets = set()
+        targets = [
+            ("mock-spreadsheet", "custom_jobs"),
+            ("other-spreadsheet", "custom_jobs"),
+            ("mock-spreadsheet", "other_jobs"),
+        ]
+        for keyword in ("backend", "fullstack"):
+            args.keyword = keyword
+            for spreadsheet_id, sheet_name in targets:
+                args.google_sheet_id = spreadsheet_id
+                args.google_sheet_name = sheet_name
+                _run_site(
+                    args, "cake", multi_site=False, multi_keyword=True,
+                    reset_attempted_worksheets=reset_attempted_worksheets,
+                )
+
+        self.assertEqual(self.reset_flags(), [True, True, True, False, False, False])
+        for spreadsheet_id, sheet_name in targets:
+            self.assertEqual(self.sheet_keywords(sheet_name, spreadsheet_id), ["backend", "fullstack"])
+
+    def test_sync_failure_after_writing_does_not_allow_another_reset(self) -> None:
+        def write_then_fail(**kwargs):
+            result = self.sync_in_memory(**kwargs)
+            if kwargs["reset_sheet"]:
+                raise RuntimeError("Response lost after Sheet mutation")
+            return result
+
+        self.sync.side_effect = write_then_fail
+        summaries = _execute_requested_runs(
+            self.args("cake", "--reset-google-sheet"), ["cake"], ["backend", "fullstack"]
+        )
+
+        self.assertEqual(summaries[0].error, "Response lost after Sheet mutation")
+        self.assertEqual(self.reset_flags(), [True, False])
+        self.assertEqual(self.sheet_keywords(), ["backend", "fullstack"])
+
+    def test_emails_use_only_each_keywords_appended_rows(self) -> None:
+        def overlapping_results(config):
+            pages = self.pages(config.site, config.keyword)
+            pages[0]["matches"].append({"job_url": "https://example.com/shared", "title": "Shared job"})
+            if config.keyword == "fullstack":
+                pages.append({"error": "Page 2 timed out"})
+            return pages
+
+        self.crawl.side_effect = overlapping_results
+        args = self.args(
+            "cake", "--keywords", "backend,fullstack", "--reset-google-sheet",
+            "--send-email-notification", "--send-machine-email-notification",
+            "--smtp-host", "smtp.example.com", "--smtp-from-email", "crawler@example.com",
+            "--smtp-to-email", "human@example.com", "--machine-email-to", "machine@example.com",
+        )
+        self.run_cli(args)
+
+        self.assertEqual(self.reset_flags(), [True, False])
+        self.assertEqual(self.sheet_keywords(), ["backend", "backend", "fullstack"])
+        for email in (self.human_email, self.json_email):
+            self.assertEqual(email.call_count, 2)
+            self.assertEqual(
+                [(call.kwargs["keyword"], [record.job_url for record in call.kwargs["records"]])
+                 for call in email.call_args_list],
+                [
+                    ("backend", ["https://example.com/cake/backend", "https://example.com/shared"]),
+                    ("fullstack", ["https://example.com/cake/fullstack"]),
+                ],
+            )
+        self.assertEqual(self.human_email.call_args.kwargs["crawl_issues"], ["Page 2 timed out"])
+        self.alert_email.assert_not_called()
 
 
 if __name__ == "__main__":
