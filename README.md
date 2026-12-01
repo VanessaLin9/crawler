@@ -360,6 +360,8 @@ MACHINE_EMAIL_TO=machine-consumer@example.com
 - 台灣時間每天 `09:00`
 - GitHub Actions `cron` 對應 `UTC 01:00`
 
+請記得定期合併 Dependabot PR，維持 repo 活動，避免公開 repo 的排程 workflow 因連續 60 天沒有活動而被自動停用；只有排程執行本身不算 repo 活動。
+
 ### 需要設定的 GitHub Secrets
 
 請到 GitHub repo 的 Settings -> Secrets and variables -> Actions，建立這些 secrets：

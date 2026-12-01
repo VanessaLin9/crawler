@@ -242,6 +242,8 @@ It supports:
 - `workflow_dispatch`: manual runs with configurable `keywords`
 - `schedule`: daily run with the single keyword `後端`
 
+Remember to merge Dependabot PRs regularly to keep the repository active and prevent scheduled workflows in this public repo from being automatically disabled after 60 days of inactivity. Scheduled runs alone do not count as repository activity.
+
 The workflow runs:
 
 ```bash
