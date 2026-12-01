@@ -11,6 +11,7 @@ from crawler.core.spider import crawl
 from crawler.emailer import (
     DEFAULT_SMTP_PORT,
     SmtpConfig,
+    send_crawl_alert_email,
     send_new_jobs_email,
     send_new_jobs_json_email,
 )
@@ -492,7 +493,16 @@ def _run_site(
         if not args.send_email_notification:
             return summary
 
-        if sync_result.appended_records or crawl_issues:
+        if summary.records_found == 0:
+            send_crawl_alert_email(
+                smtp_config=_build_smtp_config(args),
+                site=site,
+                keyword=args.keyword,
+                reason="Crawl completed but found 0 jobs.",
+                crawl_issues=crawl_issues,
+            )
+            summary.sent_email = True
+        elif sync_result.appended_records or crawl_issues:
             base_smtp_config = _build_smtp_config(args)
             if args.send_machine_email_notification and sync_result.appended_records:
                 send_new_jobs_json_email(
@@ -526,7 +536,24 @@ def _run_site(
 
         return summary
     except Exception as exc:
-        raise SiteRunFailed(summary, str(exc)) from exc
+        failure = SiteRunFailed(summary, str(exc) or type(exc).__name__)
+        if args.send_email_notification:
+            try:
+                send_crawl_alert_email(
+                    smtp_config=_build_smtp_config(args),
+                    site=site,
+                    keyword=args.keyword,
+                    reason=f"Site run failed: {summary.error}",
+                    crawl_issues=summary.crawl_issues,
+                )
+                summary.sent_email = True
+            except Exception as alert_exc:
+                # Keep the original failure and continue other site/keyword runs
+                # even when the SMTP service itself is unavailable.
+                summary.error += (
+                    f"; failed to send alert: {str(alert_exc) or type(alert_exc).__name__}"
+                )
+        raise failure from exc
 
 
 def _execute_requested_runs(
@@ -609,6 +636,8 @@ def _print_site_run_summary(
 
     if summary.error:
         print(f"{prefix}failed: {summary.error}")
+        if summary.sent_email:
+            print(f"{prefix}sent failure alert email notification.")
         return
 
     if sync_google_sheet:
@@ -628,7 +657,9 @@ def _print_site_run_summary(
                     f"{summary.appended_count} new jobs."
                 )
             if summary.sent_email:
-                if summary.crawl_issues:
+                if summary.records_found == 0:
+                    print(f"{prefix}sent alert email notification: crawl found 0 jobs.")
+                elif summary.crawl_issues:
                     print(
                         f"{prefix}sent email notification with crawl issues for "
                         f"{summary.appended_count} new jobs."
