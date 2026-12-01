@@ -326,13 +326,16 @@ crawl-site cake "後端" --max-pages 5 --per-page 30
 如果有加 `--send-email-notification`：
 
 - 會先同步到 Google Sheet
-- 只會寄送「這次新增的職缺」
-- 如果這次沒有新職缺，就不寄信
+- 這次有新增職缺時，寄人類可讀摘要信；若有開 machine email，再額外寄 `[Crawler JSON]` 信
+- 若爬到的職缺都已在表裡（去重後沒有新列），就不寄摘要信或 JSON 信
+- 若某站點執行失敗，或該站點／關鍵字爬到 0 筆，會另外寄一封 `[Crawler Alert]` 給 `SMTP_TO_EMAIL`，說明是哪個站、什麼原因。告警信不會改 JSON 信的格式或寄送條件
+- 全部站點都硬錯誤失敗時，行程會以非 0 結束（GitHub Actions job 會標成失敗）；只有 0 筆結果不會因此讓 job 失敗
 
-目前支援兩種通知：
+目前支援的通知：
 
 - 人類可讀摘要信
 - machine-readable JSON 信
+- 失敗／零結果時的 `[Crawler Alert]` 告警信（仍走既有 `SMTP_*`，不加新 secret）
 
 JSON 信是可選功能，預設關閉。  
 開啟方式：

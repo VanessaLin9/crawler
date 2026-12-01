@@ -221,13 +221,16 @@ crawl-site cake "後端" --max-pages 5 --per-page 30
 When `--send-email-notification` is enabled:
 
 - the crawler syncs to Google Sheets first
-- only newly added jobs are included
-- no email is sent if there are no new jobs
+- newly added jobs produce a human-readable summary email, plus a `[Crawler JSON]` email when machine email is enabled
+- if crawled jobs were already in the sheet (deduped, no new rows), no summary or JSON email is sent
+- if a site run fails, or a site/keyword crawl finds 0 jobs, an extra `[Crawler Alert]` email is sent to `SMTP_TO_EMAIL` with the site and the reason. Alerts do not change the JSON email format or when it is sent
+- if every site hard-fails, the process exits non-zero (the GitHub Actions job is marked failed). Zero-result alerts alone do not fail the job
 
-There are two notification formats:
+Notification types:
 
 - human-readable summary email
 - machine-readable JSON email
+- `[Crawler Alert]` for failures or zero crawl results (uses existing `SMTP_*` settings; no new secret)
 
 The JSON email is optional and disabled by default.
 

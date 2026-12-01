@@ -23,6 +23,28 @@ class SmtpConfig:
     use_tls: bool = True
 
 
+def send_crawl_alert_email(
+    smtp_config: SmtpConfig,
+    site: str,
+    keyword: str,
+    reason: str,
+    crawl_issues: list[str] | None = None,
+) -> None:
+    """Send an operator-only plain-text alert, without a jobs payload."""
+    message = EmailMessage()
+    message["Subject"] = _build_subject(site, keyword, 0, [reason])
+    message["From"] = smtp_config.from_email
+    message["To"] = smtp_config.to_email
+    message["Date"] = formatdate(localtime=True)
+    lines = [f"Site: {site}", f"Keyword: {keyword}", f"Reason: {reason}"]
+    if crawl_issues:
+        lines.extend(
+            ["", "Crawl issues detected:", *[f"- {issue}" for issue in crawl_issues]]
+        )
+    message.set_content("\n".join(lines) + "\n")
+    _send_message(smtp_config, message)
+
+
 def send_new_jobs_email(
     smtp_config: SmtpConfig,
     site: str,
