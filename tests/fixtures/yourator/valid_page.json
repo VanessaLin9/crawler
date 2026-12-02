@@ -1,0 +1,43 @@
+{
+  "payload": {
+    "hasMore": true,
+    "currentPage": 1,
+    "nextPage": 2,
+    "jobs": [
+      {
+        "id": 900001,
+        "name": "Backend Engineer",
+        "path": "/companies/sample-software/jobs/900001",
+        "salary": "NT$ 60,000 - 90,000 (月薪)",
+        "location": "臺北市",
+        "tags": [
+          "Backend",
+          "Python"
+        ],
+        "lastActiveAt": "一天內更新",
+        "company": {
+          "path": "/companies/sample-software",
+          "brand": "範例軟體",
+          "enName": "sample-software"
+        }
+      },
+      {
+        "id": 900002,
+        "name": "Senior Backend Engineer",
+        "path": "/companies/sample-software/jobs/900002",
+        "salary": "NT$ 60,000 - 90,000 (月薪)",
+        "location": "臺北市",
+        "tags": [
+          "Backend",
+          "Python"
+        ],
+        "lastActiveAt": "一天內更新",
+        "company": {
+          "path": "/companies/sample-software",
+          "brand": "範例軟體",
+          "enName": "sample-software"
+        }
+      }
+    ]
+  }
+}

@@ -7,6 +7,12 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from crawler.parser import parse_html_document
 from crawler.sites.base import ParsedPage, SiteAdapter
+from crawler.sites.format_validation import (
+    format_error,
+    has_text,
+    require_job_list,
+    valid_job_entities,
+)
 
 JOB104_SEARCH_URL = "https://www.104.com.tw/jobs/search/"
 JOB104_SEARCH_API_URL = "https://www.104.com.tw/jobs/search/api/jobs"
@@ -122,16 +128,39 @@ class OneOhFourJobsAdapter(SiteAdapter):
 
 
 def _parse_api_job_matches(response: dict, search_terms: list[str]) -> list[dict]:
+    entities = require_job_list("104", response, "data")
+    # Pagination is required too: losing it silently truncates a crawl.
+    metadata = response.get("metadata")
+    pagination = metadata.get("pagination") if isinstance(metadata, dict) else None
+    last_page = pagination.get("lastPage") if isinstance(pagination, dict) else None
+    if type(last_page) is not int or last_page < 0:
+        raise format_error("104", "missing or invalid integer 'metadata.pagination.lastPage'")
+
     matches: list[dict] = []
-    for entity in response.get("data", []):
+    for entity in valid_job_entities("104", entities, _job_format_issues):
         if search_terms and not _entity_matches_keyword(entity, search_terms):
             continue
         matches.append(_entity_to_match(entity, search_terms))
     return matches
 
 
+def _job_format_issues(entity: dict) -> list[str]:
+    """Identity contract: title (with snippet fallback), company, and job link."""
+    issues = []
+    if not (has_text(entity.get("jobName")) or has_text(entity.get("jobNameSnippet"))):
+        issues.append("jobName or jobNameSnippet")
+    if not has_text(entity.get("custName")):
+        issues.append("custName")
+    link = entity.get("link")
+    if not isinstance(link, dict) or not has_text(link.get("job")):
+        issues.append("link.job")
+    if not isinstance(entity.get("pcSkills", []), list):
+        issues.append("pcSkills must be a list")
+    return issues
+
+
 def _entity_matches_keyword(entity: dict, search_terms: list[str]) -> bool:
-    title = _get_string(entity, "jobName", "jobNameSnippet")
+    title = _get_job_title(entity)
     tags_text = " ".join(_collect_tags(entity))
     return bool(
         _find_matching_terms(title, search_terms)
@@ -140,7 +169,7 @@ def _entity_matches_keyword(entity: dict, search_terms: list[str]) -> bool:
 
 
 def _entity_to_match(entity: dict, search_terms: list[str]) -> dict:
-    title = _get_string(entity, "jobName", "jobNameSnippet")
+    title = _get_job_title(entity)
     company_name = _get_string(entity, "custName")
     summary = _clean_snippet_markup(_get_string(entity, "descSnippet", "description")).strip()
     tags = _collect_tags(entity)
@@ -308,6 +337,13 @@ def _stringify_salary(value: object) -> str:
     if value in (None, 0, "0"):
         return ""
     return str(value)
+
+
+def _get_job_title(entity: dict) -> str:
+    for key in ("jobName", "jobNameSnippet"):
+        if has_text(entity.get(key)):
+            return entity[key]
+    return ""
 
 
 def _get_link(entity: dict, key: str) -> str:

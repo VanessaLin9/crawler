@@ -1,0 +1,64 @@
+{
+  "metadata": {
+    "pagination": {
+      "count": 20,
+      "currentPage": 1,
+      "lastPage": 2,
+      "total": 3
+    }
+  },
+  "results": [
+    {
+      "custName": "範例軟體股份有限公司",
+      "descSnippet": "開發後端 API 與資料服務。",
+      "description": "開發後端 API 與資料服務。",
+      "jobAddrNoDesc": "台北市",
+      "jobAddress": "",
+      "appearDate": "20261130",
+      "salaryLow": 60000,
+      "salaryHigh": 90000,
+      "pcSkills": [
+        {
+          "description": "Python"
+        }
+      ],
+      "tags": {
+        "remote": {
+          "desc": "遠端工作",
+          "param": "isRemoteWork"
+        }
+      },
+      "positionName": "Backend Engineer",
+      "links": {
+        "job": "https://www.104.com.tw/job/sample-api",
+        "cust": "https://www.104.com.tw/company/sample-software"
+      }
+    },
+    {
+      "custName": "範例軟體股份有限公司",
+      "descSnippet": "開發後端 API 與資料服務。",
+      "description": "開發後端 API 與資料服務。",
+      "jobAddrNoDesc": "台北市",
+      "jobAddress": "",
+      "appearDate": "20261130",
+      "salaryLow": 60000,
+      "salaryHigh": 90000,
+      "pcSkills": [
+        {
+          "description": "Python"
+        }
+      ],
+      "tags": {
+        "remote": {
+          "desc": "遠端工作",
+          "param": "isRemoteWork"
+        }
+      },
+      "positionName": "Senior Backend Engineer",
+      "links": {
+        "job": "https://www.104.com.tw/job/sample-platform",
+        "cust": "https://www.104.com.tw/company/sample-software"
+      }
+    }
+  ]
+}
