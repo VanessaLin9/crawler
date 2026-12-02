@@ -280,7 +280,7 @@ Required GitHub secrets:
 
 ### 104
 
-`104` uses the search page plus the underlying API, with an anonymous session bootstrap.
+`104` requests the public search API directly with a browser UA and search-page Referer. It does not depend on the HTML search page, which can return 403, or a cookie/session bootstrap.
 
 Notes:
 
