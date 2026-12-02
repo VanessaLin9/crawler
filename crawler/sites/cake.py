@@ -16,6 +16,11 @@ from crawler.url_utils import normalize_url
 CAKE_IT_JOBS_URL = "https://www.cake.me/jobs/for-it?ref=navs_job_search_it"
 CAKE_IT_JOBS_SEARCH_URL_TEMPLATE = "https://www.cake.me/jobs/{keyword}/for-it"
 CAKE_CLIENT_SEARCH_API_URL = "https://api.cake.me/api/client/v1/jobs/search"
+CAKE_BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/123.0.0.0 Safari/537.36"
+)
 KEYWORD_GROUPS = [
     (
         "後端",
@@ -252,7 +257,7 @@ class CakeItJobsAdapter(SiteAdapter):
             keyword=self.keyword,
             page_number=_extract_page_number(url),
             per_page=self.per_page,
-            user_agent=session.user_agent,
+            user_agent=CAKE_BROWSER_USER_AGENT,
             timeout=timeout,
         )
 
