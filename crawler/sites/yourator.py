@@ -509,11 +509,7 @@ def _fetch_json(url: str) -> dict:
     request = Request(url, headers={"User-Agent": YOURATOR_BROWSER_USER_AGENT})
     with urlopen(request, timeout=10.0) as response:
         charset = response.headers.get_content_charset() or "utf-8"
-        body = response.read().decode(charset, errors="replace")
-    try:
-        return json.loads(body)
-    except json.JSONDecodeError as exc:
-        raise format_error("Yourator", "API response is invalid JSON") from exc
+        return json.loads(response.read().decode(charset, errors="replace"))
 
 
 def _fetch_job_detail(job_url: str) -> _DetailMetadata:
