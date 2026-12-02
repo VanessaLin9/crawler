@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 from crawler.core.fetcher import FetchResponse, FetchSession
 from crawler.settings import DEFAULT_PER_PAGE
 from crawler.sites.base import ParsedPage, SiteAdapter
+from crawler.sites.format_validation import format_error, has_text, valid_job_entities
 from crawler.url_utils import normalize_url
 
 CAKE_IT_JOBS_URL = "https://www.cake.me/jobs/for-it?ref=navs_job_search_it"
@@ -417,11 +418,26 @@ def _parse_api_job_matches(
     search_terms: list[str],
 ) -> list[dict]:
     matches: list[dict] = []
-    for entity in response["data"]:
+    for entity in valid_job_entities("Cake", response["data"], _api_job_format_issues):
         if not _structured_entity_matches(entity, search_terms):
             continue
         matches.append(_structured_entity_to_match(entity, search_terms))
     return matches
+
+
+def _api_job_format_issues(entity: dict) -> list[str]:
+    """Search API identity contract: title, path, page.name and page.path."""
+    issues = []
+    for key in ("title", "path"):
+        if not has_text(entity.get(key)):
+            issues.append(key)
+    page = entity.get("page")
+    for key in ("name", "path"):
+        if not isinstance(page, dict) or not has_text(page.get(key)):
+            issues.append(f"page.{key}")
+    if entity.get("salary") is not None and not isinstance(entity["salary"], dict):
+        issues.append("salary must be an object")
+    return issues
 
 
 def _extract_next_data(html: str) -> dict | None:
@@ -679,39 +695,44 @@ def _parse_search_api_payload(body: str, *, expected_page: int) -> dict:
     try:
         payload = json.loads(body)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("Cake Search API returned invalid JSON") from exc
+        raise format_error("Cake Search API", "returned invalid JSON") from exc
 
     if not isinstance(payload, dict):
-        raise RuntimeError("Cake Search API response must be a JSON object")
+        raise format_error("Cake Search API", "response must be a JSON object")
 
     if "data" not in payload:
-        raise RuntimeError("Cake Search API response missing field 'data'")
+        raise format_error("Cake Search API", "response missing field 'data'")
     if not isinstance(payload["data"], list):
-        raise RuntimeError("Cake Search API response field 'data' must be a list")
+        raise format_error("Cake Search API", "response field 'data' must be a list")
 
     if "total_pages" not in payload:
-        raise RuntimeError(
-            "Cake Search API response missing integer field 'total_pages'"
+        raise format_error(
+            "Cake Search API",
+            "response missing integer field 'total_pages'",
         )
     total_pages = payload["total_pages"]
     if not _is_json_int(total_pages) or total_pages < 0:
-        raise RuntimeError(
-            "Cake Search API response field 'total_pages' must be a non-negative integer"
+        raise format_error(
+            "Cake Search API",
+            "response field 'total_pages' must be a non-negative integer",
         )
 
     if "current_page" not in payload:
-        raise RuntimeError(
-            "Cake Search API response missing integer field 'current_page'"
+        raise format_error(
+            "Cake Search API",
+            "response missing integer field 'current_page'",
         )
     current_page = payload["current_page"]
     if not _is_json_int(current_page) or current_page < 1:
-        raise RuntimeError(
-            "Cake Search API response field 'current_page' must be a positive integer"
+        raise format_error(
+            "Cake Search API",
+            "response field 'current_page' must be a positive integer",
         )
     if current_page != expected_page:
-        raise RuntimeError(
-            "Cake Search API current_page mismatch: "
-            f"expected {expected_page}, got {current_page}"
+        raise format_error(
+            "Cake Search API",
+            "current_page mismatch: "
+            f"expected {expected_page}, got {current_page}",
         )
 
     return payload

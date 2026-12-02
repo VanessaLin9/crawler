@@ -1,0 +1,60 @@
+{
+  "jobs": [
+    {
+      "id": 900001,
+      "content": "<p>開發後端 API 與資料服務。</p>",
+      "country": {
+        "code": "TW",
+        "name": "台灣"
+      },
+      "city": {
+        "code": "TPE",
+        "name": "臺北市"
+      },
+      "salary": "NT$ 60,000 - 90,000 (月薪)",
+      "tags": [
+        {
+          "id": 1,
+          "name": "Backend"
+        }
+      ],
+      "category": {
+        "id": 23,
+        "name": "後端工程"
+      },
+      "company": {
+        "brand": "範例軟體",
+        "slug": "sample-software"
+      },
+      "title": "Backend Engineer"
+    },
+    {
+      "id": 900002,
+      "content": "<p>開發後端 API 與資料服務。</p>",
+      "country": {
+        "code": "TW",
+        "name": "台灣"
+      },
+      "city": {
+        "code": "TPE",
+        "name": "臺北市"
+      },
+      "salary": "NT$ 60,000 - 90,000 (月薪)",
+      "tags": [
+        {
+          "id": 1,
+          "name": "Backend"
+        }
+      ],
+      "category": {
+        "id": 23,
+        "name": "後端工程"
+      },
+      "company": {
+        "brand": "範例軟體",
+        "slug": "sample-software"
+      },
+      "title": "Senior Backend Engineer"
+    }
+  ]
+}

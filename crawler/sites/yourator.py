@@ -10,6 +10,12 @@ from urllib.request import Request, urlopen
 from crawler.parser import parse_html_document
 from crawler.settings import DEFAULT_PER_PAGE
 from crawler.sites.base import ParsedPage, SiteAdapter
+from crawler.sites.format_validation import (
+    format_error,
+    has_text,
+    require_job_list,
+    valid_job_entities,
+)
 from crawler.url_utils import normalize_url
 
 YOURATOR_BASE_URL = "https://www.yourator.co"
@@ -162,8 +168,15 @@ def _parse_jobs_api_matches(
     search_terms: list[str],
     keyword: str,
 ) -> list[dict]:
+    jobs = require_job_list("Yourator jobs API", payload, "jobs")
+    if not isinstance(payload.get("hasMore"), bool):
+        raise format_error("Yourator", "missing or invalid boolean 'hasMore'")
+    if payload["hasMore"] and (
+        type(payload.get("nextPage")) is not int or payload["nextPage"] < 1
+    ):
+        raise format_error("Yourator", "missing or invalid integer 'nextPage'")
     matches: list[dict] = []
-    for job in payload.get("jobs", []):
+    for job in valid_job_entities("Yourator jobs API", jobs, _job_card_format_issues):
         if search_terms and not _job_card_matches_keyword(job, search_terms):
             continue
         matches.append(_job_card_to_match(job, search_terms, keyword))
@@ -175,12 +188,57 @@ def _parse_search_api_matches(
     search_terms: list[str],
     keyword: str,
 ) -> list[dict]:
+    entities = require_job_list("Yourator search API", response, "jobs")
     matches: list[dict] = []
-    for entity in response.get("jobs", []):
+    for entity in valid_job_entities("Yourator search API", entities, _search_format_issues):
         if search_terms and not _search_entity_matches_keyword(entity, search_terms):
             continue
         matches.append(_search_entity_to_match(entity, search_terms, keyword))
     return matches
+
+
+def _common_job_format_issues(job: dict) -> list[str]:
+    issues = []
+    if not has_text(job.get("name")):
+        issues.append("name")
+    company = job.get("company")
+    if not isinstance(company, dict) or not has_text(company.get("brand")):
+        issues.append("company.brand")
+    if not isinstance(job.get("tags", []), list):
+        issues.append("tags must be a list")
+    return issues
+
+
+def _has_job_id(value: object) -> bool:
+    return has_text(value) or (type(value) is int and value > 0)
+
+
+def _job_card_format_issues(job: dict) -> list[str]:
+    """v4 cards provide path, or company.path and id to construct a URL."""
+    issues = _common_job_format_issues(job)
+    company = job.get("company")
+    has_url_parts = (
+        isinstance(company, dict)
+        and has_text(company.get("path"))
+        and _has_job_id(job.get("id"))
+    )
+    if not (has_text(job.get("path")) or has_url_parts):
+        issues.append("path or (company.path and id)")
+    return issues
+
+
+def _search_format_issues(job: dict) -> list[str]:
+    """v3 search results need company.enName and id to construct a URL."""
+    issues = _common_job_format_issues(job)
+    company = job.get("company")
+    if not isinstance(company, dict) or not has_text(company.get("enName")):
+        issues.append("company.enName")
+    if not _has_job_id(job.get("id")):
+        issues.append("id")
+    for key in ("category", "country", "city"):
+        if not isinstance(job.get(key, {}), dict):
+            issues.append(f"{key} must be an object")
+    return issues
 
 
 def _job_card_matches_keyword(job: dict, search_terms: list[str]) -> bool:
@@ -378,7 +436,7 @@ def _build_pagination_links(current_page: int, payload: dict) -> list[str]:
 
 
 def _build_job_url(job: dict) -> str:
-    path = str(job.get("path", "")).strip()
+    path = job["path"].strip() if has_text(job.get("path")) else ""
     if path:
         return normalize_url(path, base_url=YOURATOR_BASE_URL) or ""
 
@@ -400,7 +458,7 @@ def _build_search_entity_job_url(entity: dict) -> str:
 
 
 def _build_company_url(company: dict) -> str:
-    path = str(company.get("path", "")).strip()
+    path = company["path"].strip() if has_text(company.get("path")) else ""
     if path:
         return normalize_url(path, base_url=YOURATOR_BASE_URL) or ""
 
@@ -436,7 +494,10 @@ def _format_search_location(entity: dict) -> str:
 
 def _fetch_jobs_api_page(page: int) -> dict:
     url = f"{YOURATOR_JOBS_API_URL}?{urlencode({'page': page})}"
-    return _fetch_json(url).get("payload", {})
+    response = _fetch_json(url)
+    if not isinstance(response, dict) or not isinstance(response.get("payload"), dict):
+        raise format_error("Yourator jobs API", "missing or invalid object 'payload'")
+    return response["payload"]
 
 
 def _fetch_search_api_page(keyword: str) -> dict:
@@ -448,7 +509,11 @@ def _fetch_json(url: str) -> dict:
     request = Request(url, headers={"User-Agent": YOURATOR_BROWSER_USER_AGENT})
     with urlopen(request, timeout=10.0) as response:
         charset = response.headers.get_content_charset() or "utf-8"
-        return json.loads(response.read().decode(charset, errors="replace"))
+        body = response.read().decode(charset, errors="replace")
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise format_error("Yourator", "API response is invalid JSON") from exc
 
 
 def _fetch_job_detail(job_url: str) -> _DetailMetadata:
