@@ -56,6 +56,39 @@ def _api_payload(*, page: int = 1, total_pages: int = 1, data: list | None = Non
 
 
 class CakeSiteAdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.retry_sleep = self.enterContext(patch("crawler.core.http_retry.time.sleep"))
+        self.enterContext(patch("crawler.core.http_retry.random.uniform", return_value=0))
+
+    @patch("crawler.sites.cake.urlopen")
+    def test_fetch_page_recovers_after_transient_open_or_read_failure(self, mock_urlopen) -> None:
+        for stage in ("open", "read"):
+            with self.subTest(stage=stage):
+                mock_urlopen.reset_mock(side_effect=True)
+                self.retry_sleep.reset_mock()
+                response = MagicMock()
+                response.headers.get_content_charset.return_value = "utf-8"
+                response.getcode.return_value = 200
+                body = _api_payload(total_pages=1, data=[]).encode("utf-8")
+                response.read.return_value = body
+                mock_urlopen.return_value.__enter__.return_value = response
+                if stage == "open":
+                    mock_urlopen.side_effect = [
+                        HTTPError(CAKE_CLIENT_SEARCH_API_URL, 503, "Unavailable", None, BytesIO()),
+                        mock_urlopen.return_value,
+                    ]
+                else:
+                    response.read.side_effect = [TimeoutError(), body]
+
+                result = CakeItJobsAdapter("後端").fetch_page(
+                    FetchSession("ua"), CAKE_IT_JOBS_URL, timeout=5.0,
+                )
+
+                self.assertEqual(result, FetchResponse(200, body.decode("utf-8")))
+                self.assertEqual(mock_urlopen.call_count, 2)
+                self.assertEqual(mock_urlopen.call_args_list[0], mock_urlopen.call_args_list[1])
+                self.retry_sleep.assert_called_once_with(1.0)
+
     def test_build_start_urls_uses_it_jobs_page(self) -> None:
         adapter = CakeItJobsAdapter()
         self.assertEqual(
@@ -376,17 +409,38 @@ class CakeSiteAdapterTests(unittest.TestCase):
                 "https://www.cake.me/jobs/%E5%BE%8C%E7%AB%AF/for-it",
                 timeout=5.0,
             )
+        mock_urlopen.assert_called_once()
+        self.retry_sleep.assert_not_called()
+
+    @patch("crawler.sites.cake.urlopen")
+    def test_fetch_page_preserves_http_error_message_after_retries(self, mock_urlopen) -> None:
+        errors = [
+            HTTPError(CAKE_CLIENT_SEARCH_API_URL, 503, "Unavailable", None, BytesIO())
+            for _ in range(3)
+        ]
+        mock_urlopen.side_effect = errors
+        with self.assertRaisesRegex(
+            RuntimeError, "^Cake Search API HTTP error: 503 Unavailable$",
+        ):
+            CakeItJobsAdapter("後端").fetch_page(
+                FetchSession("ua"), CAKE_IT_JOBS_URL, timeout=5.0,
+            )
+        self.assertEqual(mock_urlopen.call_count, 3)
+        self.assertEqual(self.retry_sleep.call_count, 2)
+        self.assertTrue(all(error.fp.closed for error in errors))
 
     @patch("crawler.sites.cake.urlopen")
     def test_fetch_page_raises_on_network_error(self, mock_urlopen) -> None:
         adapter = CakeItJobsAdapter("後端")
         mock_urlopen.side_effect = URLError("dns failure")
-        with self.assertRaisesRegex(RuntimeError, "Cake Search API network error"):
+        with self.assertRaisesRegex(RuntimeError, "^Cake Search API network error: dns failure$"):
             adapter.fetch_page(
                 FetchSession(user_agent="ua"),
                 "https://www.cake.me/jobs/%E5%BE%8C%E7%AB%AF/for-it",
                 timeout=5.0,
             )
+        self.assertEqual(mock_urlopen.call_count, 3)
+        self.assertEqual(self.retry_sleep.call_count, 2)
 
     @patch("crawler.sites.cake.urlopen")
     def test_fetch_page_raises_on_timeout(self, mock_urlopen) -> None:
@@ -398,6 +452,8 @@ class CakeSiteAdapterTests(unittest.TestCase):
                 "https://www.cake.me/jobs/%E5%BE%8C%E7%AB%AF/for-it",
                 timeout=5.0,
             )
+        self.assertEqual(mock_urlopen.call_count, 3)
+        self.assertEqual(self.retry_sleep.call_count, 2)
 
 
 class CakeLegacyHtmlParserHelperTests(unittest.TestCase):

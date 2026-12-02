@@ -1,8 +1,8 @@
 import json
 import unittest
 from email.message import Message
-from urllib.error import HTTPError
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
+from urllib.error import HTTPError, URLError
 
 from crawler.core.fetcher import build_session
 from crawler.sites.site104 import (
@@ -11,6 +11,115 @@ from crawler.sites.site104 import (
     OneOhFourJobsAdapter,
     _expand_search_terms,
 )
+
+
+class OneOhFourHttpRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.sleep = self.enterContext(patch("crawler.core.http_retry.time.sleep"))
+        self.enterContext(patch("crawler.core.http_retry.random.uniform", return_value=0))
+        self.urlopen = self.enterContext(patch("crawler.sites.site104.urlopen"))
+        self.response = MagicMock()
+        self.response.headers.get_content_charset.return_value = "utf-8"
+        self.response.getcode.return_value = 200
+        self.response.read.return_value = b'{"data": []}'
+        self.urlopen.return_value.__enter__.return_value = self.response
+        self.adapter = OneOhFourJobsAdapter("backend", per_page=30)
+        self.url = self.adapter.build_start_urls("backend")[0] + "&page=2"
+
+    def fetch_page(self):
+        return self.adapter.fetch_page(build_session("test"), self.url, timeout=7.5)
+
+    def assert_recovers_after(self, error) -> None:
+        self.urlopen.side_effect = [error, self.urlopen.return_value]
+
+        fetched = self.fetch_page()
+
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.text, '{"data": []}')
+        self.assertEqual(self.urlopen.call_count, 2)
+        self.assertEqual(self.urlopen.call_args_list[0], self.urlopen.call_args_list[1])
+        self.sleep.assert_called_once_with(1.0)
+
+    def test_timeout_then_success(self) -> None:
+        self.assert_recovers_after(TimeoutError("timed out"))
+
+    def test_503_then_success(self) -> None:
+        error = HTTPError(self.url, 503, "Unavailable", {}, None)
+        self.addCleanup(error.close)
+        self.assert_recovers_after(error)
+
+    def test_url_error_then_success(self) -> None:
+        self.assert_recovers_after(URLError("dns failure"))
+
+    def test_429_then_success(self) -> None:
+        error = HTTPError(self.url, 429, "Too Many Requests", {"Retry-After": "5"}, None)
+        self.addCleanup(error.close)
+        self.urlopen.side_effect = [error, self.urlopen.return_value]
+
+        self.assertEqual(self.fetch_page().text, '{"data": []}')
+
+        self.assertEqual(self.urlopen.call_count, 2)
+        self.sleep.assert_called_once_with(5.0)
+
+    def test_read_timeout_then_success_closes_each_response(self) -> None:
+        self.response.read.side_effect = [TimeoutError("read timed out"), b'{"data": []}']
+
+        self.assertEqual(self.fetch_page().text, '{"data": []}')
+
+        self.assertEqual(self.urlopen.call_count, 2)
+        self.assertEqual(self.urlopen.return_value.__exit__.call_count, 2)
+        self.sleep.assert_called_once_with(1.0)
+
+    def test_give_up_after_max_attempts_raises_original_final_error(self) -> None:
+        for error in (
+            TimeoutError("final timeout"),
+            URLError("final network error"),
+            HTTPError(self.url, 503, "final unavailable", {}, None),
+        ):
+            with self.subTest(error=error):
+                self.urlopen.reset_mock()
+                self.sleep.reset_mock()
+                self.urlopen.side_effect = [TimeoutError(), URLError("network error"), error]
+                if isinstance(error, HTTPError):
+                    self.addCleanup(error.close)
+
+                with self.assertRaises(type(error)) as caught:
+                    self.fetch_page()
+
+                self.assertIs(caught.exception, error)
+                self.assertEqual(self.urlopen.call_count, 3)
+                self.assertEqual(self.sleep.call_args_list, [call(1.0), call(2.0)])
+
+    def test_403_and_404_raise_immediately_without_retry(self) -> None:
+        for code in (403, 404):
+            with self.subTest(code=code):
+                self.urlopen.reset_mock()
+                error = HTTPError(self.url, code, "Permanent error", {}, None)
+                self.addCleanup(error.close)
+                self.urlopen.side_effect = error
+
+                with self.assertRaises(HTTPError) as caught:
+                    self.fetch_page()
+
+                self.assertIs(caught.exception, error)
+                self.urlopen.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_invalid_json_or_structure_is_not_retried(self) -> None:
+        for body, message in (
+            (b"<html>Not JSON</html>", "104 search API returned invalid JSON"),
+            (b'{"data": {}}', "104 search API expected a data list of job objects"),
+        ):
+            with self.subTest(body=body):
+                self.urlopen.reset_mock()
+                self.response.read.return_value = body
+
+                fetched = self.fetch_page()
+                with self.assertRaisesRegex(ValueError, message):
+                    self.adapter.parse_page(self.url, fetched.text, "backend")
+
+                self.urlopen.assert_called_once()
+        self.sleep.assert_not_called()
 
 
 class OneOhFourSiteAdapterTests(unittest.TestCase):
@@ -292,8 +401,10 @@ class OneOhFourSiteAdapterTests(unittest.TestCase):
         error = HTTPError(JOB104_SEARCH_URL, 403, "Forbidden", {}, None)
         mock_urlopen.side_effect = error
         try:
-            with self.assertRaises(HTTPError):
+            with self.assertRaises(HTTPError) as caught:
                 OneOhFourJobsAdapter("後端").fetch_page(build_session("test"), JOB104_SEARCH_URL, 5)
+            self.assertIs(caught.exception, error)
+            mock_urlopen.assert_called_once()
         finally:
             error.close()
 

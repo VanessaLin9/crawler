@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
 
 from crawler.core.fetcher import FetchResponse, FetchSession
+from crawler.core.http_retry import request_with_retry
 from crawler.settings import DEFAULT_PER_PAGE
 from crawler.sites.base import ParsedPage, SiteAdapter
 from crawler.url_utils import normalize_url
@@ -654,11 +655,15 @@ def _fetch_search_api_response(
         },
         method="POST",
     )
-    try:
+
+    def fetch() -> FetchResponse:
         with urlopen(request, timeout=timeout) as response:
             charset = response.headers.get_content_charset() or "utf-8"
             body = response.read().decode(charset, errors="replace")
             return FetchResponse(status_code=response.getcode(), text=body)
+
+    try:
+        return request_with_retry(fetch)
     except HTTPError as exc:
         code = exc.code
         reason = exc.reason
