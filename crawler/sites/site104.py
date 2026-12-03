@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-from http.cookiejar import CookieJar
-from urllib.parse import parse_qs, quote_plus, urlencode, urlparse
-from urllib.request import HTTPCookieProcessor, Request, build_opener
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import Request, urlopen
 
-from crawler.parser import parse_html_document
+from crawler.core.fetcher import FetchResponse, FetchSession
 from crawler.sites.base import ParsedPage, SiteAdapter
 
 JOB104_SEARCH_URL = "https://www.104.com.tw/jobs/search/"
@@ -78,24 +77,51 @@ class OneOhFourJobsAdapter(SiteAdapter):
     def get_allowed_domains(self) -> set[str]:
         return {"www.104.com.tw", "104.com.tw"}
 
+    def fetch_page(
+        self,
+        session: FetchSession,
+        url: str,
+        timeout: float,
+    ) -> FetchResponse:
+        # The public API works without cookies; the HTML search page can return 403.
+        params = {"page": _extract_page_number(url), "pagesize": self.per_page}
+        if self.keyword:
+            params["keyword"] = self.keyword
+        request = Request(
+            f"{JOB104_SEARCH_API_URL}?{urlencode(params)}",
+            headers={
+                "Accept": "application/json, text/plain, */*",
+                "Referer": _build_search_page_url(self.keyword, 1),
+                "User-Agent": JOB104_BROWSER_USER_AGENT,
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            method="GET",
+        )
+        with urlopen(request, timeout=timeout) as response:
+            charset = response.headers.get_content_charset() or "utf-8"
+            return FetchResponse(
+                status_code=response.getcode(),
+                text=response.read().decode(charset, errors="replace"),
+            )
+
     def parse_page(self, url: str, html: str, keyword: str) -> ParsedPage:
-        document = parse_html_document(url, html)
+        # As with Cake, the logical listing page carries the API response body.
+        try:
+            api_response = json.loads(html)
+        except json.JSONDecodeError as exc:
+            raise ValueError("104 search API returned invalid JSON") from exc
+        if (
+            not isinstance(api_response, dict)
+            or not isinstance(api_response.get("data"), list)
+            or any(not isinstance(entity, dict) for entity in api_response["data"])
+        ):
+            raise ValueError("104 search API expected a data list of job objects")
+
         current_page = _extract_page_number(url)
         search_terms = _expand_search_terms(keyword)
-        api_response = _fetch_search_api_page_or_raise(
-            keyword,
-            current_page,
-            self.per_page,
-        )
-        matches = _parse_api_job_matches(api_response, search_terms)
-        links = list(document.links)
-        links.extend(_build_pagination_links(keyword, current_page, api_response))
-
         return ParsedPage(
-            title=document.title,
-            meta_description=document.meta_description,
-            links=_dedupe_preserve_order(links),
-            matches=matches,
+            links=_build_pagination_links(keyword, current_page, api_response),
+            matches=_parse_api_job_matches(api_response, search_terms),
         )
 
     def should_visit(self, url: str) -> bool:
@@ -369,71 +395,3 @@ def _build_search_page_url(keyword: str, page_number: int) -> str:
     if not query:
         return JOB104_SEARCH_URL
     return f"{JOB104_SEARCH_URL}?{urlencode(query)}"
-
-
-def _fetch_search_api_page(
-    keyword: str,
-    page_number: int,
-    per_page: int,
-) -> dict | None:
-    opener = build_opener(HTTPCookieProcessor(CookieJar()))
-    search_url = _build_search_page_url(keyword, 1)
-
-    try:
-        with opener.open(
-            Request(
-                search_url,
-                headers={
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "User-Agent": JOB104_BROWSER_USER_AGENT,
-                },
-                method="GET",
-            ),
-            timeout=15,
-        ) as response:
-            response.read()
-    except Exception:
-        return None
-
-    params = {"page": page_number, "pagesize": per_page}
-    stripped_keyword = keyword.strip()
-    if stripped_keyword:
-        params["keyword"] = stripped_keyword
-
-    api_request = Request(
-        f"{JOB104_SEARCH_API_URL}?{urlencode(params)}",
-        headers={
-            "Accept": "application/json, text/plain, */*",
-            "Referer": search_url,
-            "User-Agent": JOB104_BROWSER_USER_AGENT,
-            "X-Requested-With": "XMLHttpRequest",
-        },
-        method="GET",
-    )
-
-    try:
-        with opener.open(api_request, timeout=15) as response:
-            charset = response.headers.get_content_charset() or "utf-8"
-            payload = response.read().decode(charset, errors="replace")
-    except Exception:
-        return None
-
-    try:
-        return json.loads(payload)
-    except json.JSONDecodeError:
-        return None
-
-
-def _fetch_search_api_page_or_raise(
-    keyword: str,
-    page_number: int,
-    per_page: int,
-) -> dict:
-    response = _fetch_search_api_page(keyword, page_number, per_page)
-    if response is not None:
-        return response
-
-    raise RuntimeError(
-        "104 search API request failed after establishing an anonymous session. "
-        "Cookie/session behavior may have changed."
-    )

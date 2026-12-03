@@ -1,7 +1,12 @@
+import json
 import unittest
-from unittest.mock import patch
+from email.message import Message
+from urllib.error import HTTPError
+from unittest.mock import MagicMock, patch
 
+from crawler.core.fetcher import build_session
 from crawler.sites.site104 import (
+    JOB104_BROWSER_USER_AGENT,
     JOB104_SEARCH_URL,
     OneOhFourJobsAdapter,
     _expand_search_terms,
@@ -47,12 +52,11 @@ class OneOhFourSiteAdapterTests(unittest.TestCase):
             },
         }
 
-        with patch("crawler.sites.site104._fetch_search_api_page", return_value=api_response):
-            parsed = adapter.parse_page(
-                JOB104_SEARCH_URL,
-                "<html><head><title>104 工作搜尋</title></head><body></body></html>",
-                "全端",
-            )
+        parsed = adapter.parse_page(
+            JOB104_SEARCH_URL,
+            json.dumps(api_response),
+            "全端",
+        )
 
         self.assertEqual(len(parsed.matches), 1)
         self.assertEqual(parsed.matches[0]["title"], "Full Stack Engineer")
@@ -91,24 +95,14 @@ class OneOhFourSiteAdapterTests(unittest.TestCase):
             },
         }
 
-        with patch("crawler.sites.site104._fetch_search_api_page", return_value=api_response) as mock_fetch:
-            parsed = adapter.parse_page(
-                JOB104_SEARCH_URL,
-                """
-                <html>
-                  <head>
-                    <title>104 工作搜尋</title>
-                    <meta name="description" content="job search">
-                  </head>
-                  <body></body>
-                </html>
-                """,
-                "後端",
-            )
+        parsed = adapter.parse_page(
+            JOB104_SEARCH_URL,
+            json.dumps(api_response),
+            "後端",
+        )
 
-        mock_fetch.assert_called_once_with("後端", 1, 30)
-        self.assertEqual(parsed.title, "104 工作搜尋")
-        self.assertEqual(parsed.meta_description, "job search")
+        self.assertEqual(parsed.title, "")
+        self.assertEqual(parsed.meta_description, "")
         self.assertEqual(len(parsed.matches), 1)
         match = parsed.matches[0]
         self.assertEqual(match["title"], "Backend Engineer 後端工程師")
@@ -175,12 +169,11 @@ class OneOhFourSiteAdapterTests(unittest.TestCase):
             },
         }
 
-        with patch("crawler.sites.site104._fetch_search_api_page", return_value=api_response):
-            parsed = adapter.parse_page(
-                JOB104_SEARCH_URL,
-                "<html><head><title>104 工作搜尋</title></head><body></body></html>",
-                "後端",
-            )
+        parsed = adapter.parse_page(
+            JOB104_SEARCH_URL,
+            json.dumps(api_response),
+            "後端",
+        )
 
         self.assertEqual(parsed.matches, [])
 
@@ -209,12 +202,11 @@ class OneOhFourSiteAdapterTests(unittest.TestCase):
             },
         }
 
-        with patch("crawler.sites.site104._fetch_search_api_page", return_value=api_response):
-            parsed = adapter.parse_page(
-                JOB104_SEARCH_URL,
-                "<html><head><title>104 工作搜尋</title></head><body></body></html>",
-                "後端",
-            )
+        parsed = adapter.parse_page(
+            JOB104_SEARCH_URL,
+            json.dumps(api_response),
+            "後端",
+        )
 
         self.assertEqual(len(parsed.matches), 1)
         self.assertEqual(parsed.matches[0]["matched_fields"], ["tags"])
@@ -246,12 +238,11 @@ class OneOhFourSiteAdapterTests(unittest.TestCase):
             },
         }
 
-        with patch("crawler.sites.site104._fetch_search_api_page", return_value=api_response):
-            parsed = adapter.parse_page(
-                JOB104_SEARCH_URL,
-                "<html><head><title>104 工作搜尋</title></head><body></body></html>",
-                "後端",
-            )
+        parsed = adapter.parse_page(
+            JOB104_SEARCH_URL,
+            json.dumps(api_response),
+            "後端",
+        )
 
         self.assertEqual(len(parsed.matches), 1)
         match = parsed.matches[0]
@@ -260,19 +251,69 @@ class OneOhFourSiteAdapterTests(unittest.TestCase):
         self.assertEqual(match["salary_type"], "per_month")
         self.assertEqual(match["salary_display"], "40000 TWD per_month")
 
-    def test_parse_page_raises_clear_error_when_api_fetch_fails(self) -> None:
-        adapter = OneOhFourJobsAdapter("後端", per_page=30)
+    @patch("crawler.sites.site104.urlopen")
+    def test_fetch_page_uses_only_api_and_preserves_request_contract(self, mock_urlopen) -> None:
+        headers = Message()
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        response = MagicMock()
+        response.headers = headers
+        response.getcode.return_value = 200
+        response.read.return_value = json.dumps({
+            "data": [{"jobName": "後端工程師", "link": {"job": "https://www.104.com.tw/job/example"}}],
+            "metadata": {"pagination": {"lastPage": 3}},
+        }).encode()
+        mock_urlopen.return_value.__enter__.return_value = response
+        adapter = OneOhFourJobsAdapter("後端", per_page=20)
+        url = adapter.build_start_urls("後端")[0] + "&page=2"
 
-        with patch("crawler.sites.site104._fetch_search_api_page", return_value=None):
-            with self.assertRaisesRegex(
-                RuntimeError,
-                "Cookie/session behavior may have changed",
-            ):
-                adapter.parse_page(
-                    JOB104_SEARCH_URL,
-                    "<html><head><title>104 工作搜尋</title></head><body></body></html>",
-                    "後端",
-                )
+        fetched = adapter.fetch_page(build_session("search-crawler/0.1"), url, timeout=7.5)
+        parsed = adapter.parse_page(url, fetched.text, "後端")
+
+        mock_urlopen.assert_called_once()
+        request = mock_urlopen.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "https://www.104.com.tw/jobs/search/api/jobs"
+            "?page=2&pagesize=20&keyword=%E5%BE%8C%E7%AB%AF",
+        )
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.get_header("Referer"), adapter.build_start_urls("後端")[0])
+        self.assertEqual(request.get_header("User-agent"), JOB104_BROWSER_USER_AGENT)
+        self.assertEqual(request.get_header("Accept"), "application/json, text/plain, */*")
+        self.assertEqual(request.get_header("X-requested-with"), "XMLHttpRequest")
+        self.assertIsNone(request.get_header("Cookie"))
+        self.assertEqual(mock_urlopen.call_args.kwargs["timeout"], 7.5)
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(len(parsed.matches), 1)
+        self.assertEqual(parsed.links, [adapter.build_start_urls("後端")[0] + "&page=3"])
+
+    @patch("crawler.sites.site104.urlopen")
+    def test_fetch_page_propagates_http_error(self, mock_urlopen) -> None:
+        error = HTTPError(JOB104_SEARCH_URL, 403, "Forbidden", {}, None)
+        mock_urlopen.side_effect = error
+        try:
+            with self.assertRaises(HTTPError):
+                OneOhFourJobsAdapter("後端").fetch_page(build_session("test"), JOB104_SEARCH_URL, 5)
+        finally:
+            error.close()
+
+    def test_parse_page_rejects_non_json_and_unexpected_shape(self) -> None:
+        adapter = OneOhFourJobsAdapter("後端")
+        for body in [
+            "<html><title>Just a moment...</title></html>",
+            "null", "[]", "{}", '{"data": {}}', '{"data": [null]}',
+        ]:
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, "104 search API"):
+                adapter.parse_page(JOB104_SEARCH_URL, body, "後端")
+
+    def test_parse_page_accepts_empty_results_and_stops_at_last_page(self) -> None:
+        parsed = OneOhFourJobsAdapter("後端").parse_page(
+            JOB104_SEARCH_URL,
+            json.dumps({"data": [], "metadata": {"pagination": {"lastPage": 1}}}),
+            "後端",
+        )
+        self.assertEqual(parsed.matches, [])
+        self.assertEqual(parsed.links, [])
 
 
 if __name__ == "__main__":

@@ -450,9 +450,9 @@ crawl-site cake "後端" --sync-google-sheet --send-email-notification
 
 `104` 目前走搜尋頁對應的 API：
 
-`https://www.104.com.tw/jobs/search/?keyword={keyword}`
+`https://www.104.com.tw/jobs/search/api/jobs?page={page}&pagesize={per_page}&keyword={keyword}`
 
-實作上會先 request 搜尋頁建立匿名 session，再帶 cookie 去打搜尋 API。
+直接請求公開搜尋 API，保留瀏覽器 UA 與搜尋頁 Referer；不依賴可能回傳 403 的 HTML 搜尋頁或 cookie/session。
 目前預設會把結果寫到 `104_jobs` worksheet。
 
 例如：
