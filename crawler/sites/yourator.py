@@ -7,6 +7,7 @@ from html import unescape
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+from crawler.core.http_retry import request_with_retry
 from crawler.parser import parse_html_document
 from crawler.settings import DEFAULT_PER_PAGE
 from crawler.sites.base import ParsedPage, SiteAdapter
@@ -446,9 +447,13 @@ def _fetch_search_api_page(keyword: str) -> dict:
 
 def _fetch_json(url: str) -> dict:
     request = Request(url, headers={"User-Agent": YOURATOR_BROWSER_USER_AGENT})
-    with urlopen(request, timeout=10.0) as response:
-        charset = response.headers.get_content_charset() or "utf-8"
-        return json.loads(response.read().decode(charset, errors="replace"))
+
+    def fetch() -> dict:
+        with urlopen(request, timeout=10.0) as response:
+            charset = response.headers.get_content_charset() or "utf-8"
+            return json.loads(response.read().decode(charset, errors="replace"))
+
+    return request_with_retry(fetch)
 
 
 def _fetch_job_detail(job_url: str) -> _DetailMetadata:
@@ -456,9 +461,13 @@ def _fetch_job_detail(job_url: str) -> _DetailMetadata:
         return _DetailMetadata()
 
     request = Request(job_url, headers={"User-Agent": YOURATOR_BROWSER_USER_AGENT})
-    with urlopen(request, timeout=10.0) as response:
-        charset = response.headers.get_content_charset() or "utf-8"
-        html = response.read().decode(charset, errors="replace")
+
+    def fetch() -> str:
+        with urlopen(request, timeout=10.0) as response:
+            charset = response.headers.get_content_charset() or "utf-8"
+            return response.read().decode(charset, errors="replace")
+
+    html = request_with_retry(fetch)
 
     document = parse_html_document(job_url, html)
     updated_match = DETAIL_UPDATED_AT_PATTERN.search(html)
