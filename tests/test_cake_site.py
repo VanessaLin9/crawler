@@ -9,6 +9,7 @@ from crawler.core.models import CrawlConfig
 from crawler.core.spider import crawl
 from crawler.sites.base import SiteAdapter
 from crawler.sites.cake import (
+    CAKE_BROWSER_USER_AGENT,
     CAKE_CLIENT_SEARCH_API_URL,
     CAKE_IT_JOBS_SEARCH_URL_TEMPLATE,
     CAKE_IT_JOBS_URL,
@@ -205,7 +206,7 @@ class CakeSiteAdapterTests(unittest.TestCase):
         response.getcode.return_value = 200
         mock_urlopen.return_value.__enter__.return_value = response
 
-        session = FetchSession(user_agent="search-crawler/test")
+        session = FetchSession(user_agent="search-crawler/0.1")
         result = adapter.fetch_page(
             session,
             "https://www.cake.me/jobs/%E5%BE%8C%E7%AB%AF/for-it",
@@ -222,7 +223,7 @@ class CakeSiteAdapterTests(unittest.TestCase):
             request.get_header("Referer"),
             "https://www.cake.me/jobs/%E5%BE%8C%E7%AB%AF/for-it",
         )
-        self.assertEqual(request.get_header("User-agent"), "search-crawler/test")
+        self.assertEqual(request.get_header("User-agent"), CAKE_BROWSER_USER_AGENT)
         self.assertEqual(
             json.loads(request.data.decode("utf-8")),
             {
@@ -252,6 +253,7 @@ class CakeSiteAdapterTests(unittest.TestCase):
         )
 
         request = mock_urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("User-agent"), CAKE_BROWSER_USER_AGENT)
         self.assertEqual(
             json.loads(request.data.decode("utf-8"))["page"],
             2,
@@ -646,7 +648,7 @@ class CakeCrawlApiOnlyTests(unittest.TestCase):
         mock_fetch_html.assert_not_called()
         request = mock_urlopen.call_args.args[0]
         self.assertEqual(request.full_url, CAKE_CLIENT_SEARCH_API_URL)
-        self.assertEqual(request.get_header("User-agent"), "search-crawler/test")
+        self.assertEqual(request.get_header("User-agent"), CAKE_BROWSER_USER_AGENT)
         self.assertEqual(
             request.get_header("Referer"),
             "https://www.cake.me/jobs/%E5%BE%8C%E7%AB%AF/for-it",
