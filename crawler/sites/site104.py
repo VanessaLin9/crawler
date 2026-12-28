@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from crawler.core.fetcher import FetchResponse, FetchSession
+from crawler.core.http_retry import request_with_retry
 from crawler.sites.base import ParsedPage, SiteAdapter
 
 JOB104_SEARCH_URL = "https://www.104.com.tw/jobs/search/"
@@ -97,12 +98,16 @@ class OneOhFourJobsAdapter(SiteAdapter):
             },
             method="GET",
         )
-        with urlopen(request, timeout=timeout) as response:
-            charset = response.headers.get_content_charset() or "utf-8"
-            return FetchResponse(
-                status_code=response.getcode(),
-                text=response.read().decode(charset, errors="replace"),
-            )
+
+        def fetch() -> FetchResponse:
+            with urlopen(request, timeout=timeout) as response:
+                charset = response.headers.get_content_charset() or "utf-8"
+                return FetchResponse(
+                    status_code=response.getcode(),
+                    text=response.read().decode(charset, errors="replace"),
+                )
+
+        return request_with_retry(fetch)
 
     def parse_page(self, url: str, html: str, keyword: str) -> ParsedPage:
         # As with Cake, the logical listing page carries the API response body.

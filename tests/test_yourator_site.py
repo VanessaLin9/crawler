@@ -1,10 +1,73 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.error import URLError
 
-from crawler.sites.yourator import YOURATOR_JOBS_URL, YouratorJobsAdapter
+from crawler.sites.yourator import (
+    YOURATOR_JOBS_URL,
+    YouratorJobsAdapter,
+    _fetch_job_detail,
+    _fetch_json,
+)
 
 
 class YouratorSiteAdapterTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(patch("crawler.core.http_retry.random.uniform", return_value=0))
+
+    @patch("crawler.core.http_retry.time.sleep")
+    @patch("crawler.sites.yourator.urlopen")
+    def test_fetch_json_recovers_after_network_or_read_failure(self, mock_urlopen, mock_sleep) -> None:
+        for stage in ("open", "read"):
+            with self.subTest(stage=stage):
+                mock_urlopen.reset_mock(side_effect=True)
+                mock_sleep.reset_mock()
+                response = MagicMock()
+                response.headers.get_content_charset.return_value = "utf-8"
+                response.read.return_value = b'{"jobs": []}'
+                mock_urlopen.return_value.__enter__.return_value = response
+                if stage == "open":
+                    mock_urlopen.side_effect = [URLError("dns failure"), mock_urlopen.return_value]
+                else:
+                    response.read.side_effect = [TimeoutError(), b'{"jobs": []}']
+
+                self.assertEqual(_fetch_json("https://www.yourator.co/api/v4/jobs"), {"jobs": []})
+                self.assertEqual(mock_urlopen.call_count, 2)
+                mock_sleep.assert_called_once()
+
+    @patch("crawler.core.http_retry.time.sleep")
+    @patch("crawler.sites.yourator.urlopen")
+    def test_fetch_job_detail_recovers_from_read_timeout(self, mock_urlopen, mock_sleep) -> None:
+        response = MagicMock()
+        response.headers.get_content_charset.return_value = "utf-8"
+        response.read.side_effect = [TimeoutError(), (
+            '<html><head><meta name="description" content="Build APIs"></head>'
+            '<body>最近更新於 2026-04-08</body></html>'
+        ).encode("utf-8")]
+        mock_urlopen.return_value.__enter__.return_value = response
+
+        result = _fetch_job_detail("https://www.yourator.co/companies/test/jobs/1")
+
+        self.assertEqual(result.summary, "Build APIs")
+        self.assertEqual(result.content_updated_at, "2026-04-08")
+        self.assertEqual(mock_urlopen.call_count, 2)
+        self.assertEqual(mock_urlopen.return_value.__exit__.call_count, 2)
+        mock_sleep.assert_called_once()
+
+    @patch("crawler.core.http_retry.time.sleep")
+    @patch("crawler.sites.yourator.urlopen")
+    def test_fetches_preserve_final_network_error(self, mock_urlopen, mock_sleep) -> None:
+        for fetch in (_fetch_json, _fetch_job_detail):
+            with self.subTest(fetch=fetch.__name__):
+                mock_urlopen.reset_mock()
+                mock_sleep.reset_mock()
+                error = URLError("dns failure")
+                mock_urlopen.side_effect = error
+                with self.assertRaises(URLError) as caught:
+                    fetch("https://www.yourator.co/test")
+                self.assertIs(caught.exception, error)
+                self.assertEqual(mock_urlopen.call_count, 3)
+                self.assertEqual(mock_sleep.call_count, 2)
+
     def test_build_start_urls_uses_jobs_listing(self) -> None:
         adapter = YouratorJobsAdapter()
         self.assertEqual(adapter.build_start_urls("後端"), [YOURATOR_JOBS_URL])

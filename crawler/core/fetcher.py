@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.request import Request, urlopen
 
+from crawler.core.http_retry import request_with_retry
+
 
 @dataclass(slots=True)
 class FetchSession:
@@ -25,7 +27,11 @@ def fetch_html(
     timeout: float,
 ) -> FetchResponse:
     request = Request(url, headers={"User-Agent": session.user_agent})
-    with urlopen(request, timeout=timeout) as response:
-        charset = response.headers.get_content_charset() or "utf-8"
-        body = response.read().decode(charset, errors="replace")
-        return FetchResponse(status_code=response.getcode(), text=body)
+
+    def fetch() -> FetchResponse:
+        with urlopen(request, timeout=timeout) as response:
+            charset = response.headers.get_content_charset() or "utf-8"
+            body = response.read().decode(charset, errors="replace")
+            return FetchResponse(status_code=response.getcode(), text=body)
+
+    return request_with_retry(fetch)
