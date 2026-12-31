@@ -1,0 +1,62 @@
+{
+  "data": [
+    {
+      "path": "sample-api",
+      "title": "Backend Engineer",
+      "description": "開發後端 API 與資料服務。",
+      "locations": [
+        "臺北市, 台灣"
+      ],
+      "salary": {
+        "min": "60000",
+        "max": "90000",
+        "currency": "TWD",
+        "type": "per_month"
+      },
+      "seniority_level": "mid_senior_level",
+      "job_type": "full_time",
+      "number_of_management": "none",
+      "number_of_openings": 1,
+      "tags": [
+        "Backend",
+        "Python"
+      ],
+      "page": {
+        "path": "sample-software",
+        "name": "範例軟體"
+      },
+      "min_work_exp_year": 2,
+      "content_updated_at": "2026-11-30T08:00:00.000000Z"
+    },
+    {
+      "path": "sample-platform",
+      "title": "Senior Backend Engineer",
+      "description": "開發後端 API 與資料服務。",
+      "locations": [
+        "臺北市, 台灣"
+      ],
+      "salary": {
+        "min": "60000",
+        "max": "90000",
+        "currency": "TWD",
+        "type": "per_month"
+      },
+      "seniority_level": "mid_senior_level",
+      "job_type": "full_time",
+      "number_of_management": "none",
+      "number_of_openings": 1,
+      "tags": [
+        "Backend",
+        "Python"
+      ],
+      "page": {
+        "path": "sample-software",
+        "name": "範例軟體"
+      },
+      "min_work_exp_year": 2,
+      "content_updated_at": "2026-11-30T08:00:00.000000Z"
+    }
+  ],
+  "total_pages": 2,
+  "current_page": 1
+}
